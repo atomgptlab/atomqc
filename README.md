@@ -132,6 +132,103 @@ out = get_bandstruct(w=w, atoms=atoms, line_density=1, savefig=True)
 # out["eigvals_np"] -> classical reference eigenvalues
 ```
 
+### Running on IBM Quantum hardware with ZNE
+
+The state is optimized on a noiseless simulator, and the hardware then measures its energy with
+**zero-noise extrapolation (ZNE)**. The example needs `qiskit>=1.2` and `qiskit-ibm-runtime`.
+
+```bash
+pip install qiskit-ibm-runtime
+```
+
+Save your [IBM Quantum](https://quantum.cloud.ibm.com) API key once, in an interactive Python session.
+Never put it in a script or commit it to a repository:
+
+```python
+from getpass import getpass
+from qiskit_ibm_runtime import QiskitRuntimeService
+
+QiskitRuntimeService.save_account(
+    channel="ibm_quantum_platform", token=getpass("API key: ")
+)
+```
+
+Then run:
+
+```python
+import numpy as np
+from jarvis.db.figshare import get_hk_tb, get_wann_electron
+from qiskit import transpile
+from qiskit.circuit.library import EfficientSU2
+from qiskit.quantum_info import SparsePauliOp, Statevector
+from qiskit_ibm_runtime import EstimatorV2, QiskitRuntimeService
+from scipy.optimize import minimize
+
+# 1. Al Hamiltonian at Gamma (8 x 8, 3 qubits) as Pauli operators
+w, ef, atoms = get_wann_electron(jid="JVASP-816")
+hk = get_hk_tb(w=w, k=[0.0, 0.0, 0.0])
+op = SparsePauliOp.from_operator(hk).simplify(atol=1e-6)
+exact = np.linalg.eigvalsh(hk)[0]
+
+# 2. Optimize the lowest state on a noiseless simulator (best of 5 starts)
+ansatz = EfficientSU2(op.num_qubits, reps=1).decompose()
+
+
+def energy(x):
+    state = Statevector(ansatz.assign_parameters(x))
+    return state.expectation_value(op).real
+
+
+rng = np.random.default_rng(0)
+starts = rng.uniform(-np.pi, np.pi, (5, ansatz.num_parameters))
+best = min(
+    (minimize(energy, x0, method="L-BFGS-B") for x0 in starts),
+    key=lambda r: r.fun,
+)
+
+# 3. Compile the circuit for a device
+service = QiskitRuntimeService()
+backend = service.least_busy(operational=True, simulator=False)
+circuit = transpile(
+    ansatz, backend, optimization_level=3, seed_transpiler=1
+)
+observable = op.apply_layout(circuit.layout)
+
+# 4. Measure the energy with ZNE (this step uses quantum time)
+options = {
+    "default_shots": 20480,
+    "max_execution_time": 600,  # limit on the quantum time in seconds
+    "resilience_level": 2,
+    "dynamical_decoupling": {"enable": True, "sequence_type": "XY4"},
+    "twirling": {"enable_gates": True, "enable_measure": True},
+    "resilience": {
+        "zne_mitigation": True,
+        "zne": {"noise_factors": [1, 3, 5]},
+    },
+}
+estimator = EstimatorV2(mode=backend, options=options)
+job = estimator.run([(circuit, observable, best.x)])
+print("Job ID:", job.job_id())
+
+data = job.result()[0].data
+print("Exact (eV):    ", exact)
+print("Noiseless (eV):", best.fun)
+print("ZNE (eV):      ", data.evs, "+/-", data.stds)
+print("Noise factors 1, 3, 5:", data.evs_noise_factors)
+```
+
+| Setting | What it does |
+| --- | --- |
+| `zne` | Repeats the circuits with the two-qubit gate noise amplified (factors 1, 3, 5) and extrapolates the energy to zero noise. |
+| `twirling` | Randomizes gate and readout errors, so that they behave more predictably in the extrapolation. |
+| `dynamical_decoupling` | Applies pulse sequences that protect idle qubits. |
+| `resilience_level: 2` | Also turns on readout-error mitigation (TREX). |
+
+> **Quantum time:** the cost grows with the number of shots, noise factors, and Pauli measurement
+> settings, and can reach several minutes per job. A job that exceeds `max_execution_time` is
+> stopped. To estimate more bands, pass one row of parameters per state to `estimator.run`.
+> The reported standard error does not include systematic errors of the extrapolation.
+
 ---
 
 ## Testing

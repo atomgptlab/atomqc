@@ -306,7 +306,11 @@ compute a full VQD bandstructure — all from the browser, with live circuit dia
 Bloch-sphere visualizations, and the Hamiltonian matrix shown alongside the results.
 
 
-SlaKoNet-VQD Coming soon!
+### SlaKoNet-VQD
+
+SlaKoNet-VQD builds `H(k)` directly from a crystal structure with the
+[SlaKoNet](https://github.com/atomgptlab/slakonet) tight-binding model, without a Wannier
+calculation for each material, and solves it with VQD. See [arXiv:2607.09761](https://arxiv.org/abs/2607.09761).
 
 ---
 
@@ -324,6 +328,18 @@ If you use AtomQC in your research, please cite:
   pages   = {385501},
   year    = {2021},
   doi     = {10.1088/1361-648X/ac1154}
+}
+```
+
+For SlaKoNet-VQD, please also cite:
+
+```bibtex
+@article{ajith2026slakonetvqd,
+  title={SlaKoNet-VQD: A universal Slater-Koster tight-binding Hamiltonian for variational quantum band-structure calculations on near-term hardware},
+  author={Ajith, Akshaya and Lee, Jaehyung and Campbell, Charles Rhys and Choudhary, Kamal},
+  journal={arXiv preprint arXiv:2607.09761},
+  doi={10.48550/arXiv.2607.09761},
+  year={2026}
 }
 ```
 
